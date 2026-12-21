@@ -34,9 +34,11 @@ import {
   fetchAdminApplications,
   fetchAdminMe,
   fetchPublicTournament,
+  getAdminAuthHeaders,
   resetBannerImage,
   resetHeroBgImage,
   resetQrImage,
+  resolveApiUrl,
   updateApplicationStatus,
   updateTournamentSettings,
   uploadBannerImage,
@@ -45,6 +47,57 @@ import {
 } from '../api';
 import StatusBadge from '../components/StatusBadge';
 import { toDateInputValue, toTimeInputValue } from '../utils/formatters';
+
+function AuthenticatedImage({ src, alt, style }) {
+  const [blobUrl, setBlobUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!src) return undefined;
+    let active = true;
+    let createdUrl = '';
+    setFailed(false);
+
+    fetch(resolveApiUrl(src), {
+      credentials: 'include',
+      headers: getAdminAuthHeaders(),
+      cache: 'no-store'
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('Image fetch failed');
+        return res.blob();
+      })
+      .then((blob) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setBlobUrl(createdUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [src]);
+
+  if (failed) {
+    return (
+      <p style={{ margin: 0, color: '#f87171', fontSize: '0.85rem' }}>
+        Unable to load payment screenshot.
+      </p>
+    );
+  }
+  if (!blobUrl) {
+    return (
+      <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+        Loading payment screenshot...
+      </p>
+    );
+  }
+  return <img src={blobUrl} alt={alt} style={style} />;
+}
 
 function formatDateTime(iso) {
   if (!iso) return '—';
@@ -1698,7 +1751,7 @@ export default function AdminPage() {
               </div>
 
               {selectedApp.hasScreenshot ? (
-                <img
+                <AuthenticatedImage
                   src={`${selectedApp.screenshotUrl}?t=${encodeURIComponent(
                     selectedApp.paymentSubmittedAt || selectedApp.createdAt
                   )}`}

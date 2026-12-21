@@ -18,8 +18,11 @@ function startServer() {
     env: {
       ...process.env,
       PORT: String(TEST_PORT),
+      NODE_ENV: 'production',
       DATA_DIR,
       STORAGE_DIR,
+      CORS_ORIGIN: 'https://petaikaran.vercel.app',
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef0123456789abcdef',
       ALLOW_INSECURE_COOKIE: 'true'
     },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -28,7 +31,7 @@ function startServer() {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Server start timeout')), 10000);
     child.stdout.on('data', (chunk) => {
-      if (chunk.toString().includes('running at')) {
+      if (chunk.toString().includes('PETAiKARAN GAMING server running')) {
         clearTimeout(timer);
         resolve(child);
       }
@@ -44,11 +47,15 @@ function startServer() {
 }
 
 async function stopServer(child) {
-  if (!child || child.killed) return;
-  child.kill('SIGTERM');
+  if (!child || child.exitCode !== null) return;
   await new Promise((resolve) => {
-    child.on('exit', resolve);
-    setTimeout(resolve, 1500);
+    const done = () => resolve();
+    child.once('exit', done);
+    child.kill('SIGTERM');
+    setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGKILL');
+      resolve();
+    }, 2000);
   });
 }
 
@@ -61,6 +68,22 @@ let server;
 try {
   server = await startServer();
   console.log('1. Server started cleanly.');
+
+  // Verify health + CORS + initial DB state
+  const healthRes = await fetch(`${BASE}/api/health`, {
+    headers: { Origin: 'https://petaikaran.vercel.app' }
+  });
+  assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.headers.get('access-control-allow-origin'), 'https://petaikaran.vercel.app');
+  const healthJson = await healthRes.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.database, 'sqlite');
+
+  // Disallowed CORS origin rejected
+  const badOriginRes = await fetch(`${BASE}/api/tournament`, {
+    headers: { Origin: 'https://evil-site.example.com' }
+  });
+  assert.equal(badOriginRes.status, 403);
 
   // Verify initial DB has ZERO sample/fixed tournament values
   const initialRes = await fetch(`${BASE}/api/tournament`);
@@ -153,7 +176,15 @@ try {
   });
   assert.equal(loginRes.status, 200);
   const adminCookie = loginRes.headers.get('set-cookie').split(';')[0];
-  console.log('4. Admin login & HttpOnly session cookie verified.');
+  const loginJson = await loginRes.json();
+  assert.ok(loginJson.sessionToken);
+
+  // Verify Bearer token works in cross-origin mode
+  const bearerStatsRes = await fetch(`${BASE}/api/admin/stats`, {
+    headers: { Authorization: `Bearer ${loginJson.sessionToken}` }
+  });
+  assert.equal(bearerStatsRes.status, 200);
+  console.log('4. Admin login, HttpOnly cookie & Bearer token auth verified.');
 
   // Admin saves MANAGE TOURNAMENT settings with maxSlots = 2 (empty optional 2nd/3rd prizes)
   const saveRes = await fetch(`${BASE}/api/admin/tournament`, {
@@ -426,5 +457,10 @@ try {
   console.log('\nALL E2E CHECKS PASSED.');
 } finally {
   await stopServer(server);
-  fs.rmSync(SCRATCH_ROOT, { recursive: true, force: true });
+  fs.rmSync(SCRATCH_ROOT, {
+    recursive: true,
+    force: true,
+    maxRetries: 6,
+    retryDelay: 250
+  });
 }

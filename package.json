@@ -7,13 +7,15 @@
     "dev:server": "node --watch server/index.js",
     "dev:client": "vite --config vite.config.js",
     "build": "vite build --config vite.config.js",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "migrate:pg": "node scripts/migrate-sqlite-to-pg.mjs"
   },
   "dependencies": {
+    "cors": "^2.8.5",
     "express": "^4.21.2",
     "lucide-react": "^0.475.0",
     "multer": "^2.5.0",
-    "qrcode": "^1.5.4",
+    "pg": "^8.13.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.2.0"

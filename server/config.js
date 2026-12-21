@@ -5,6 +5,12 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
+export const DIST_DIR = path.join(ROOT_DIR, 'dist');
+export const CLIENT_PUBLIC_DIR = path.join(ROOT_DIR, 'client', 'public');
+
+export const DATABASE_URL = (process.env.DATABASE_URL || '').trim();
+export const IS_POSTGRES = Boolean(DATABASE_URL);
+
 export const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.join(ROOT_DIR, 'data');
@@ -14,26 +20,41 @@ export const STORAGE_DIR = process.env.STORAGE_DIR
 export const SCREENSHOTS_DIR = path.join(STORAGE_DIR, 'screenshots');
 export const QR_DIR = path.join(STORAGE_DIR, 'qr');
 export const MEDIA_DIR = path.join(STORAGE_DIR, 'media');
-export const DIST_DIR = path.join(ROOT_DIR, 'dist');
-export const CLIENT_PUBLIC_DIR = path.join(ROOT_DIR, 'client', 'public');
 export const DB_PATH = path.join(DATA_DIR, 'tournament.db');
 
-for (const dir of [DATA_DIR, STORAGE_DIR, SCREENSHOTS_DIR, QR_DIR, MEDIA_DIR]) {
-  fs.mkdirSync(dir, { recursive: true });
+if (!IS_POSTGRES) {
+  for (const dir of [DATA_DIR, STORAGE_DIR, SCREENSHOTS_DIR, QR_DIR, MEDIA_DIR]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
 }
 
 function loadOrCreateSessionSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32) {
     return process.env.SESSION_SECRET;
   }
-  const secretFile = path.join(DATA_DIR, '.session_secret');
-  if (fs.existsSync(secretFile)) {
-    const saved = fs.readFileSync(secretFile, 'utf8').trim();
-    if (saved.length >= 32) return saved;
+  if (!IS_POSTGRES) {
+    const secretFile = path.join(DATA_DIR, '.session_secret');
+    if (fs.existsSync(secretFile)) {
+      const saved = fs.readFileSync(secretFile, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+    const generated = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
   }
-  const generated = crypto.randomBytes(48).toString('hex');
-  fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
-  return generated;
+  // Ephemeral fallback only if SESSION_SECRET env var wasn't provided in Postgres mode
+  console.warn(
+    'Warning: SESSION_SECRET environment variable is not set. Set SESSION_SECRET (>= 32 chars) in production.'
+  );
+  return crypto.randomBytes(48).toString('hex');
+}
+
+export function getAllowedCorsOrigins() {
+  const raw = process.env.CORS_ORIGIN || process.env.FRONTEND_URL || '';
+  return raw
+    .split(',')
+    .map((item) => item.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
 }
 
 export const PORT = Number(process.env.PORT || 3000);

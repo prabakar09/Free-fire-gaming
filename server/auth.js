@@ -106,6 +106,11 @@ export function parseCookies(req) {
 }
 
 export function getAdminTokenFromRequest(req) {
+  const authHeader = req.headers?.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
   const cookies = parseCookies(req);
   if (cookies[ADMIN_COOKIE_NAME]) {
     return cookies[ADMIN_COOKIE_NAME];
@@ -113,20 +118,24 @@ export function getAdminTokenFromRequest(req) {
   return null;
 }
 
+function getCookieFlags() {
+  const isProdHttps =
+    process.env.NODE_ENV === 'production' && process.env.ALLOW_INSECURE_COOKIE !== 'true';
+  return {
+    httpOnly: true,
+    sameSite: isProdHttps ? 'none' : 'lax',
+    secure: isProdHttps,
+    path: '/'
+  };
+}
+
 export function setAdminCookie(res, token) {
   res.cookie(ADMIN_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production' && process.env.ALLOW_INSECURE_COOKIE !== 'true',
-    path: '/',
+    ...getCookieFlags(),
     maxAge: SESSION_TTL_MS
   });
 }
 
 export function clearAdminCookie(res) {
-  res.clearCookie(ADMIN_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/'
-  });
+  res.clearCookie(ADMIN_COOKIE_NAME, getCookieFlags());
 }

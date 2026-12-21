@@ -1,3 +1,57 @@
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const ADMIN_TOKEN_STORAGE_KEY = 'pkg_admin_token';
+
+export function resolveApiUrl(pathOrUrl) {
+  if (!pathOrUrl) return pathOrUrl;
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  return `${API_BASE}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
+}
+
+export function getAdminToken() {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminToken(token) {
+  try {
+    if (token) {
+      sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    } else {
+      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getAdminAuthHeaders() {
+  const token = getAdminToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function normalizeTournamentMedia(tournament) {
+  if (!tournament) return tournament;
+  return {
+    ...tournament,
+    qrImageUrl: tournament.qrImageUrl ? resolveApiUrl(tournament.qrImageUrl) : null,
+    bannerImageUrl: tournament.bannerImageUrl
+      ? resolveApiUrl(tournament.bannerImageUrl)
+      : tournament.bannerImageUrl,
+    heroBgUrl: tournament.heroBgUrl ? resolveApiUrl(tournament.heroBgUrl) : tournament.heroBgUrl
+  };
+}
+
+function normalizeApplication(app) {
+  if (!app) return app;
+  return {
+    ...app,
+    screenshotUrl: app.screenshotUrl ? resolveApiUrl(app.screenshotUrl) : null
+  };
+}
+
 async function parseJsonSafe(res) {
   const text = await res.text();
   if (!text) return {};
@@ -8,13 +62,24 @@ async function parseJsonSafe(res) {
   }
 }
 
-export async function apiRequest(url, options = {}) {
+export async function apiRequest(pathOrUrl, options = {}) {
+  const url = resolveApiUrl(pathOrUrl);
+  const { headers: optHeaders, ...rest } = options;
+  const mergedHeaders = {
+    ...(url.includes('/api/admin') ? getAdminAuthHeaders() : {}),
+    ...(optHeaders || {})
+  };
+
   const res = await fetch(url, {
     credentials: 'include',
-    ...options
+    headers: mergedHeaders,
+    ...rest
   });
   const data = await parseJsonSafe(res);
   if (!res.ok) {
+    if (res.status === 401 && url.includes('/api/admin')) {
+      setAdminToken('');
+    }
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
     err.errors = data.errors || {};
@@ -23,8 +88,9 @@ export async function apiRequest(url, options = {}) {
   return data;
 }
 
-export function fetchPublicTournament() {
-  return apiRequest('/api/tournament', { cache: 'no-store' });
+export async function fetchPublicTournament() {
+  const data = await apiRequest('/api/tournament', { cache: 'no-store' });
+  return normalizeTournamentMedia(data);
 }
 
 export function submitTeamRegistration(payload) {
@@ -44,13 +110,10 @@ export function verifySelfRegistration(registrationCode, captainPhone) {
 }
 
 export function fetchSelfRegistration(code, token) {
-  return apiRequest(
-    `/api/registrations/self?code=${encodeURIComponent(code)}`,
-    {
-      headers: { 'x-receipt-token': token },
-      cache: 'no-store'
-    }
-  );
+  return apiRequest(`/api/registrations/self?code=${encodeURIComponent(code)}`, {
+    headers: { 'x-receipt-token': token },
+    cache: 'no-store'
+  });
 }
 
 export function submitPaymentConfirmation(code, token, formData) {
@@ -66,81 +129,127 @@ export function fetchAdminMe() {
   return apiRequest('/api/admin/me', { cache: 'no-store' });
 }
 
-export function adminLogin(username, password) {
-  return apiRequest('/api/admin/login', {
+export async function adminLogin(username, password) {
+  const res = await apiRequest('/api/admin/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password })
   });
+  if (res.sessionToken) {
+    setAdminToken(res.sessionToken);
+  }
+  return res;
 }
 
-export function adminLogout() {
-  return apiRequest('/api/admin/logout', { method: 'POST' });
+export async function adminLogout() {
+  try {
+    await apiRequest('/api/admin/logout', { method: 'POST' });
+  } finally {
+    setAdminToken('');
+  }
 }
 
-export function fetchAdminApplications(status = 'ALL', query = '') {
+export async function fetchAdminApplications(status = 'ALL', query = '') {
   const params = new URLSearchParams();
   if (status && status !== 'ALL') params.set('status', status);
   if (query.trim()) params.set('q', query.trim());
   const qs = params.toString();
-  return apiRequest(`/api/admin/applications${qs ? `?${qs}` : ''}`, {
+  const data = await apiRequest(`/api/admin/applications${qs ? `?${qs}` : ''}`, {
     cache: 'no-store'
   });
+  return {
+    ...data,
+    applications: Array.isArray(data.applications)
+      ? data.applications.map(normalizeApplication)
+      : []
+  };
 }
 
-export function updateApplicationStatus(id, status, adminNote = '') {
-  return apiRequest(`/api/admin/applications/${id}/status`, {
+export async function updateApplicationStatus(id, status, adminNote = '') {
+  const data = await apiRequest(`/api/admin/applications/${id}/status`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status, adminNote })
   });
+  return {
+    ...data,
+    application: normalizeApplication(data.application)
+  };
 }
 
-export function updateTournamentSettings(payload) {
-  return apiRequest('/api/admin/tournament', {
+export async function updateTournamentSettings(payload) {
+  const data = await apiRequest('/api/admin/tournament', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
+  return {
+    ...data,
+    tournament: normalizeTournamentMedia(data.tournament)
+  };
 }
 
-export function uploadQrImage(file) {
+export async function uploadQrImage(file) {
   const form = new FormData();
   form.append('qrImage', file);
-  return apiRequest('/api/admin/tournament/qr', {
+  const data = await apiRequest('/api/admin/tournament/qr', {
     method: 'POST',
     body: form
   });
+  return {
+    ...data,
+    tournament: normalizeTournamentMedia(data.tournament)
+  };
 }
 
-export function resetQrImage() {
-  return apiRequest('/api/admin/tournament/qr', { method: 'DELETE' });
+export async function resetQrImage() {
+  const data = await apiRequest('/api/admin/tournament/qr', { method: 'DELETE' });
+  return {
+    ...data,
+    tournament: normalizeTournamentMedia(data.tournament)
+  };
 }
 
-export function uploadBannerImage(file) {
+export async function uploadBannerImage(file) {
   const form = new FormData();
   form.append('bannerImage', file);
-  return apiRequest('/api/admin/tournament/banner', {
+  const data = await apiRequest('/api/admin/tournament/banner', {
     method: 'POST',
     body: form
   });
+  return {
+    ...data,
+    tournament: normalizeTournamentMedia(data.tournament)
+  };
 }
 
-export function resetBannerImage() {
-  return apiRequest('/api/admin/tournament/banner', { method: 'DELETE' });
+export async function resetBannerImage() {
+  const data = await apiRequest('/api/admin/tournament/banner', { method: 'DELETE' });
+  return {
+    ...data,
+    tournament: normalizeTournamentMedia(data.tournament)
+  };
 }
 
-export function uploadHeroBgImage(file) {
+export async function uploadHeroBgImage(file) {
   const form = new FormData();
   form.append('heroImage', file);
-  return apiRequest('/api/admin/tournament/hero-bg', {
+  const data = await apiRequest('/api/admin/tournament/hero-bg', {
     method: 'POST',
     body: form
   });
+  return {
+    ...data,
+    tournament: normalizeTournamentMedia(data.tournament)
+  };
 }
 
-export function resetHeroBgImage() {
-  return apiRequest('/api/admin/tournament/hero-bg', { method: 'DELETE' });
+export async function resetHeroBgImage() {
+  const data = await apiRequest('/api/admin/tournament/hero-bg', { method: 'DELETE' });
+  return {
+    ...data,
+    tournament: normalizeTournamentMedia(data.tournament)
+  };
 }
 
 export function broadcastTournamentUpdate() {

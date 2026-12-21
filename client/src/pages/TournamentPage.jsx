@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   fetchSelfRegistration,
+  resolveApiUrl,
   submitPaymentConfirmation,
   verifySelfRegistration
 } from '../api';
@@ -771,9 +772,11 @@ export default function TournamentPage() {
                     Your Uploaded Payment Proof
                   </div>
                   <img
-                    src={`/api/registrations/${encodeURIComponent(
-                      selfAuth.registrationCode
-                    )}/screenshot?token=${encodeURIComponent(selfAuth.receiptToken)}`}
+                    src={resolveApiUrl(
+                      `/api/registrations/${encodeURIComponent(
+                        selfAuth.registrationCode
+                      )}/screenshot?token=${encodeURIComponent(selfAuth.receiptToken)}`
+                    )}
                     alt="Your uploaded payment proof"
                     style={{ maxHeight: 220, margin: '0 auto', borderRadius: 8 }}
                   />

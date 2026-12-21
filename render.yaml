@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: petaikaran-gaming-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: petaikaran-db
+          property: connectionString
+
+databases:
+  - name: petaikaran-db
+    plan: free
+    databaseName: petaikaran_gaming
+    user: petaikaran_user
