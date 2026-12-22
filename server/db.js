@@ -10,6 +10,7 @@ import {
   DEFAULT_ADMIN_USERNAME,
   DIST_DIR,
   IS_POSTGRES,
+  IS_VERCEL,
   MEDIA_DIR,
   QR_DIR,
   SCREENSHOTS_DIR
@@ -20,6 +21,8 @@ const { Pool } = pg;
 
 let pgPool = null;
 let sqliteDb = null;
+let dbInitPromise = null;
+let dbInitialized = false;
 
 const MEDIA_EXT_BY_MIME = new Map([
   ['image/png', '.png'],
@@ -96,7 +99,9 @@ async function initPostgres() {
   pgPool = new Pool({
     connectionString: DATABASE_URL,
     ssl: useSsl ? { rejectUnauthorized: false } : false,
-    max: 10
+    max: IS_VERCEL ? 3 : 10,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 10000
   });
 
   await pgPool.query(`
@@ -377,11 +382,26 @@ async function initSqlite() {
 }
 
 export async function initDatabase() {
-  if (IS_POSTGRES) {
-    await initPostgres();
-  } else {
-    await initSqlite();
+  if (dbInitialized) return;
+  if (IS_VERCEL && !IS_POSTGRES) {
+    throw new Error(
+      'PostgreSQL DATABASE_URL is required in serverless deployment (ephemeral SQLite is disabled on Vercel).'
+    );
   }
+  if (!dbInitPromise) {
+    dbInitPromise = (async () => {
+      if (IS_POSTGRES) {
+        await initPostgres();
+      } else {
+        await initSqlite();
+      }
+      dbInitialized = true;
+    })().catch((err) => {
+      dbInitPromise = null;
+      throw err;
+    });
+  }
+  await dbInitPromise;
 }
 
 export async function checkDatabaseHealth() {

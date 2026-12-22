@@ -55,6 +55,14 @@ function normalizeApplication(app) {
 async function parseJsonSafe(res) {
   const text = await res.text();
   if (!text) return {};
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('text/html') || /^\s*</.test(text)) {
+    return {
+      error:
+        'Backend API returned HTML instead of JSON. Check Vercel /api routing or VITE_API_BASE_URL.',
+      isHtmlFallback: true
+    };
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -76,6 +84,12 @@ export async function apiRequest(pathOrUrl, options = {}) {
     ...rest
   });
   const data = await parseJsonSafe(res);
+  if (data.isHtmlFallback) {
+    const err = new Error(data.error);
+    err.status = 502;
+    err.errors = {};
+    throw err;
+  }
   if (!res.ok) {
     if (res.status === 401 && url.includes('/api/admin')) {
       setAdminToken('');

@@ -10,6 +10,7 @@ export const CLIENT_PUBLIC_DIR = path.join(ROOT_DIR, 'client', 'public');
 
 export const DATABASE_URL = (process.env.DATABASE_URL || '').trim();
 export const IS_POSTGRES = Boolean(DATABASE_URL);
+export const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
 
 export const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -22,17 +23,21 @@ export const QR_DIR = path.join(STORAGE_DIR, 'qr');
 export const MEDIA_DIR = path.join(STORAGE_DIR, 'media');
 export const DB_PATH = path.join(DATA_DIR, 'tournament.db');
 
-if (!IS_POSTGRES) {
+if (!IS_POSTGRES && !IS_VERCEL) {
   for (const dir of [DATA_DIR, STORAGE_DIR, SCREENSHOTS_DIR, QR_DIR, MEDIA_DIR]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }
 
+export const HAS_SESSION_SECRET_ENV = Boolean(
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32
+);
+
 function loadOrCreateSessionSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32) {
     return process.env.SESSION_SECRET;
   }
-  if (!IS_POSTGRES) {
+  if (!IS_POSTGRES && !IS_VERCEL) {
     const secretFile = path.join(DATA_DIR, '.session_secret');
     if (fs.existsSync(secretFile)) {
       const saved = fs.readFileSync(secretFile, 'utf8').trim();
@@ -42,10 +47,16 @@ function loadOrCreateSessionSecret() {
     fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
     return generated;
   }
-  // Ephemeral fallback only if SESSION_SECRET env var wasn't provided in Postgres mode
-  console.warn(
-    'Warning: SESSION_SECRET environment variable is not set. Set SESSION_SECRET (>= 32 chars) in production.'
-  );
+  if (IS_VERCEL) {
+    console.warn(
+      'Warning: SESSION_SECRET environment variable is not set on Vercel. Admin login requires a persistent SESSION_SECRET (>= 32 chars).'
+    );
+  } else {
+    // Ephemeral fallback only if SESSION_SECRET env var wasn't provided outside Vercel
+    console.warn(
+      'Warning: SESSION_SECRET environment variable is not set. Set SESSION_SECRET (>= 32 chars) in production.'
+    );
+  }
   return crypto.randomBytes(48).toString('hex');
 }
 
