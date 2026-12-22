@@ -1,14 +1,12 @@
-export default function handler(req, res) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+import { createApp } from '../../server/app.js';
 
-  const { username, password } = req.body || {};
-  const validUser = process.env.ADMIN_USERNAME;
-  const validPass = process.env.ADMIN_PASSWORD;
+const app = createApp();
 
-  if (username === validUser && password === validPass) {
-    return res.status(200).json({ ok: true, token: "admin-session" });
+export default async function handler(req, res) {
+  if (!req.url || !req.url.startsWith('/api/admin/login')) {
+    const queryIdx = req.url ? req.url.indexOf('?') : -1;
+    const qs = queryIdx >= 0 ? req.url.slice(queryIdx) : '';
+    req.url = `/api/admin/login${qs}`;
   }
-  return res.status(401).json({ error: "Invalid credentials" });
+  return app(req, res);
 }
